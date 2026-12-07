@@ -110,7 +110,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 			? SKTypeface.FromData(skData, 0)
 			: SelectFaceByFamily(skData, familyNameHint);
 
-		return typeface is null ? null : new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
+		return typeface is null ? null : CreateStyledFace(typeface, weight, stretch, style);
 	}
 
 	public IFont? MatchFamily(string familyName, FontWeight weight, FontStretch stretch, FontStyle style, float fontSize)
@@ -129,7 +129,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 				// FromFamilyName may return null (https://github.com/mono/SkiaSharp/issues/1058) or an empty typeface
 				// on some platforms when the family isn't found; treat both as "not found".
 				var typeface = SKTypeface.FromFamilyName(familyName, weight.ToSkiaWeight(), stretch.ToSkiaWidth(), style.ToSkiaSlant());
-				face = typeface is null || typeface.IsEmpty ? null : new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
+				face = typeface is null || typeface.IsEmpty ? null : CreateStyledFace(typeface, weight, stretch, style);
 				_familyFaces[key] = face;
 			}
 
@@ -204,7 +204,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 			{
 				var typeface = SKTypeface.FromFamilyName(null, weight.ToSkiaWeight(), stretch.ToSkiaWidth(), style.ToSkiaSlant())
 					?? SKTypeface.FromFamilyName(null);
-				_defaultFaces[key] = face = new SkiaFontFace(typeface);
+				_defaultFaces[key] = face = new SkiaFontFace(typeface, NeedsSyntheticOblique(typeface, style));
 			}
 		}
 
@@ -218,7 +218,7 @@ internal sealed class SkiaFontProvider : IFontProvider
 		{
 			if (!_matchedFaces.TryGetValue(key, out var face))
 			{
-				_matchedFaces[key] = face = new SkiaFontFace(ApplyVariableFontAxes(typeface, weight, stretch, style));
+				_matchedFaces[key] = face = CreateStyledFace(typeface, weight, stretch, style);
 			}
 
 			return face;
@@ -260,7 +260,55 @@ internal sealed class SkiaFontProvider : IFontProvider
 	{
 		Edging = TextEdging,
 		Subpixel = true,
+		SkewX = face.IsSyntheticOblique ? SyntheticObliqueSkewX : 0f,
 	};
+
+	/// <summary>
+	/// The horizontal skew of a synthesized oblique: Skia's own fake-italic value (-1/4, about 14 degrees), the slant
+	/// DirectWrite-style "oblique simulation" gives a family that has no italic face.
+	/// </summary>
+	internal const float SyntheticObliqueSkewX = -0.25f;
+
+	private static SkiaFontFace CreateStyledFace(SKTypeface typeface, FontWeight weight, FontStretch stretch, FontStyle style)
+	{
+		var styled = ApplyVariableFontAxes(typeface, weight, stretch, style);
+		return new SkiaFontFace(styled, NeedsSyntheticOblique(styled, style));
+	}
+
+	/// <summary>
+	/// True when <paramref name="style"/> asks for a slant that <paramref name="typeface"/> cannot draw: it is upright and
+	/// has no <c>ital</c>/<c>slnt</c> variation axis to move. WinUI (DirectWrite) simulates an oblique for such a family
+	/// (e.g. Encode Sans, which ships no italic), so Italic/Oblique text must not come out upright.
+	/// </summary>
+	internal static bool NeedsSyntheticOblique(SKTypeface typeface, FontStyle style)
+	{
+		if (style is not (FontStyle.Italic or FontStyle.Oblique)
+			|| typeface.FontSlant is not SKFontStyleSlant.Upright)
+		{
+			return false;
+		}
+
+		try
+		{
+			var axes = typeface.VariationDesignParameters;
+			if (axes is { Length: > 0 })
+			{
+				foreach (var axis in axes)
+				{
+					if ((axis.Tag == ItalicAxis || axis.Tag == SlantAxis) && axis.Min != axis.Max)
+					{
+						return false; // The variable font slants itself (ApplyVariableFontAxes).
+					}
+				}
+			}
+		}
+		catch
+		{
+			// No readable axes: treat it as a static upright face.
+		}
+
+		return true;
+	}
 
 	/// <summary>
 	/// Loads face 0 of <paramref name="data"/>. If the file is a TrueType/OpenType collection (.ttc/.otc),

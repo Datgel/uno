@@ -28,13 +28,20 @@ internal sealed class SkiaFontFace
 	private HbFont? _hbFont;
 	private ulong[]? _asciiCoverage;
 
-	public SkiaFontFace(SKTypeface typeface)
+	public SkiaFontFace(SKTypeface typeface, bool isSyntheticOblique = false)
 	{
 		Typeface = typeface;
+		IsSyntheticOblique = isSyntheticOblique;
 		HasColorGlyphs = HasColorTables(typeface);
 	}
 
 	public SKTypeface Typeface { get; }
+
+	/// <summary>
+	/// True when this face stands in for an italic/oblique request on an upright typeface: its fonts are drawn with
+	/// <see cref="SkiaFontProvider.SyntheticObliqueSkewX"/>. Shaping is unchanged, as in DirectWrite's oblique simulation.
+	/// </summary>
+	public bool IsSyntheticOblique { get; }
 
 	public bool HasColorGlyphs { get; }
 
